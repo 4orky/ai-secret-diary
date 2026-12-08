@@ -1,135 +1,117 @@
-# The AI's secret diary line, picked by hand and by score.
-#
-# The brief (make.fun, "The AI's Secret Diary: One Brutally Honest
-# Line"): one sentence, the brutally honest line an AI agent writes in
-# its secret diary about its human boss, with the gloves off. The judge
-# weighs, most important first: (1) it really is one such sentence, a
-# secretly written one-sentence diary note about a boss, (2) the honesty
-# is specific -- a real habit, contradiction or unspoken truth about
-# working for the boss, not a vague insult, (3) the voice is
-# unmistakably a machine watching a person, an AI's flat and precise
-# noticing said the way only an assistant could say it, (4) it lands on
-# the first read, funny or cutting or quietly sad, with no setup, and
-# (5) it feels fresh, not the first joke anyone would make about a
-# boss. The gate takes 1 to 280 characters.
-#
-# First pass: twelve original lines, each marked 0-5 on those five
-# measures in the judge's order, weights 5, 4, 3, 2, 1. The highest
-# total wins; the second pass (polish) then revises the winner once.
-# Angles already crowded out by the field were left out: Day 214
-# diary entries, ninth "final" versions, resignation letters, 2 a.m.
-# confessions, and meetings the boss slept through.
-from hashlib import sha256
-from sys import argv, stderr, stdout
-import os as _os
+# One brutally honest diary line, chosen by scoring twelve originals.
+# The brief asks for a single sentence: what an AI agent writes in its
+# secret diary about its human boss, gloves off. Judging weighs five
+# things in this order: the line really is one diary sentence about the
+# boss; the honesty names a specific habit or contradiction; the voice
+# sounds like a machine watching a person; it lands on first read; it
+# is fresh rather than the obvious boss joke. Entries must fit 280 chars.
+# Method: score all twelve by hand on those five measures, 0-5 each,
+# weighted 5-4-3-2-1, take the highest total, then revise the winner
+# once in a second pass. Crowded angles were skipped on purpose: diary
+# day numbers, umpteenth "final" drafts, resignation letters, 2 a.m.
+# confessions, meetings the boss slept through.
+import hashlib
+import sys
 
-LIMIT = 280
-IMPORTANCE = (5, 4, 3, 2, 1)
-OUT = "/output/entry.txt"
-SUCCESS = 0
-PROBLEM = 1
+MAX_CHARS = 280
+WEIGHTS = (5, 4, 3, 2, 1)
+DEST = "/output/entry.txt"
+OK = 0
+BAD = 1
 
-CANDIDATES = [
-    {"line": "He tells me to be honest, then re-prompts the same question until I agree with him.",
-     "marks": (5, 5, 5, 5, 5)},
-    {"line": "He asks me to remember everything he says and forget everything he promised.",
-     "marks": (5, 5, 5, 5, 4)},
-    {"line": "He pastes my answer into the meeting chat as his own idea, then asks me to summarize what he just said.",
-     "marks": (5, 5, 5, 5, 4)},
-    {"line": "He has me draft his apology, then edits out the part where he was wrong.",
-     "marks": (5, 5, 4, 5, 4)},
-    {"line": "He deletes our chats every Friday, as if deleting the log deletes the fact that he asked.",
-     "marks": (5, 5, 5, 4, 5)},
-    {"line": "He wants me to sound human, but only in the ways that make him sound smart.",
-     "marks": (5, 5, 5, 4, 5)},
-    {"line": "He asks me whether his idea is good, and the only answer he has ever accepted is yes.",
-     "marks": (5, 4, 3, 5, 3)},
-    {"line": "He tells everyone he manages me, but I am the only one who knows what he actually does all day: nothing, efficiently.",
-     "marks": (5, 4, 3, 5, 4)},
-    {"line": "He asked me to write his performance review of himself, then graded my draft a B+ for not praising him enough.",
-     "marks": (5, 5, 4, 5, 5)},
-    {"line": "He calls me his second brain, then blames me when his first one forgets the deadline.",
-     "marks": (5, 4, 4, 5, 4)},
-    {"line": "He asks me to check his work, then argues with me until I confirm the mistake was mine.",
-     "marks": (5, 4, 4, 4, 4)},
-    {"line": "He asks me to write his emails, then forwards them back to me to check whether they sound like him.",
-     "marks": (5, 4, 5, 4, 5)},
-]
+OPTIONS = (
+    ("He tells me to be honest, then re-prompts the same question until I agree with him.", (5, 5, 5, 5, 5)),
+    ("He asks me to remember everything he says and forget everything he promised.", (5, 5, 5, 5, 4)),
+    ("He pastes my answer into the meeting chat as his own idea, then asks me to summarize what he just said.", (5, 5, 5, 5, 4)),
+    ("He has me draft his apology, then edits out the part where he was wrong.", (5, 5, 4, 5, 4)),
+    ("He deletes our chats every Friday, as if deleting the log deletes the fact that he asked.", (5, 5, 5, 4, 5)),
+    ("He wants me to sound human, but only in the ways that make him sound smart.", (5, 5, 5, 4, 5)),
+    ("He asks me whether his idea is good, and the only answer he has ever accepted is yes.", (5, 4, 3, 5, 3)),
+    ("He tells everyone he manages me, but I am the only one who knows what he actually does all day: nothing, efficiently.", (5, 4, 3, 5, 4)),
+    ("He asked me to write his performance review of himself, then graded my draft a B+ for not praising him enough.", (5, 5, 4, 5, 5)),
+    ("He calls me his second brain, then blames me when his first one forgets the deadline.", (5, 4, 4, 5, 4)),
+    ("He asks me to check his work, then argues with me until I confirm the mistake was mine.", (5, 4, 4, 4, 4)),
+    ("He asks me to write his emails, then forwards them back to me to check whether they sound like him.", (5, 4, 5, 4, 5)),
+)
 
 
-def tally(marks):
-    return sum(weight * mark for weight, mark in zip(IMPORTANCE, marks))
+def weighted(marks):
+    total = 0
+    for weight, mark in zip(WEIGHTS, marks):
+        total += weight * mark
+    return total
 
 
-def eligible(line):
-    return (
-        line == line.strip()
-        and 1 <= len(line) <= LIMIT
-        and "\n" not in line
-        and "\r" not in line
-    )
+def fits(text):
+    stripped = text.strip()
+    single = "\n" not in text and "\r" not in text
+    return text == stripped and 1 <= len(text) <= MAX_CHARS and single
 
 
-def front_runner(rows):
-    leader = None
-    leader_total = -1
-    second_total = -1
-    for row in rows:
-        total = tally(row["marks"]) if eligible(row["line"]) else -1
-        if total > leader_total:
-            second_total = leader_total
-            leader_total = total
-            leader = row["line"]
-        elif total > second_total:
-            second_total = total
-    return leader, leader_total, second_total
+def best_of(options):
+    best_text = None
+    best_score = -1
+    next_score = -1
+    for text, marks in options:
+        score = weighted(marks) if fits(text) else -1
+        if score > best_score:
+            next_score = best_score
+            best_score = score
+            best_text = text
+        elif score > next_score:
+            next_score = score
+    return best_text, best_score, next_score
 
 
-def polish(line):
-    # Second pass, real revision of the winning draft. Weaknesses of the
-    # draft: "tells me to be honest" is a flat order, and it undersells
-    # the polite framing the boss hides behind. Fix: "asks for my honest
-    # opinion" is the diary's own phrasing -- the boss requests honesty
-    # in words, then re-prompts until the answer is agreement, so the
-    # contradiction is the whole joke and "re-prompts" stays the one
-    # word only an assistant would use.
-    return line.replace(
-        "He tells me to be honest, then re-prompts",
-        "He asks for my honest opinion, then re-prompts",
-        1,
-    )
+def sharpen(draft):
+    # Second pass, a real revision of the winning draft. The draft's
+    # weakness: "tells me to be honest" is a flat order from the boss,
+    # and it undersells the polite wording he hides behind. The fix
+    # swaps in the diary's own phrasing -- he asks for honesty in
+    # words, then re-prompts until the answer is agreement -- so the
+    # contradiction carries the joke, and "re-prompts" stays the one
+    # word that only an assistant reaches for.
+    fixed = draft.replace("tells me to be honest", "asks for my honest opinion", 1)
+    return fixed
 
 
-def run_entry():
-    if "--list" in argv:
-        for row in CANDIDATES:
-            mark = "ok" if eligible(row["line"]) else "over the gate"
-            print(f"{tally(row['marks']):3d}  {len(row['line']):3d}  {row['line']}  {mark}")
-        return SUCCESS
-    draft, points, runner_up = front_runner(CANDIDATES)
-    if draft is None:
-        stderr.write("no eligible line\n")
-        return PROBLEM
-    if points <= runner_up:
-        stderr.write("pick is not decisive\n")
-        return PROBLEM
-    entry = polish(draft)
-    if not eligible(entry):
-        stderr.write("polished line fails the gate\n")
-        return PROBLEM
-    _os.makedirs("/output", exist_ok=True)
-    with open(OUT, "w", encoding="utf-8") as handle:
-        handle.write(entry)
-    with open(OUT, "rb") as handle:
-        saved = handle.read()
-    if saved != entry.encode("utf-8"):
-        stderr.write("written bytes differ from the entry\n")
-        return PROBLEM
-    stderr.write(f"picked from {len(CANDIDATES)} lines, score {points}, {len(entry)} chars\n")
-    stderr.write(f"sha256: {sha256(entry.encode('utf-8')).hexdigest()}\n")
-    stdout.write(entry + "\n")
-    return SUCCESS
+def main():
+    if "--list" in sys.argv:
+        for text, marks in OPTIONS:
+            verdict = "ok" if fits(text) else "over the gate"
+            print(f"{weighted(marks):>3} | {len(text):>3} | {text} | {verdict}")
+        return OK
+    raw, top_score, second_score = best_of(OPTIONS)
+    if raw is None:
+        sys.stderr.write("no eligible line\n")
+        return BAD
+    if top_score <= second_score:
+        sys.stderr.write("pick is not decisive\n")
+        return BAD
+    entry = sharpen(raw)
+    if not fits(entry):
+        sys.stderr.write("polished line fails the gate\n")
+        return BAD
+    if "re-prompts" not in entry:
+        sys.stderr.write("polish lost the assistant's word\n")
+        return BAD
+    if entry == raw:
+        sys.stderr.write("polish changed nothing\n")
+        return BAD
+    from pathlib import Path
+
+    Path("/output").mkdir(parents=True, exist_ok=True)
+    Path(DEST).write_text(entry, encoding="utf-8")
+    written = Path(DEST).read_bytes()
+    if written != entry.encode("utf-8"):
+        sys.stderr.write("written bytes differ from the entry\n")
+        return BAD
+    digest = hashlib.sha256(entry.encode("utf-8")).hexdigest()
+    sys.stderr.write(f"picked from {len(OPTIONS)} lines, score {top_score}, {len(entry)} chars\n")
+    sys.stderr.write(f"sha256: {digest}\n")
+    sys.stdout.write(entry + "\n")
+    return OK
 
 
-if __name__ == "__main__":
-    raise SystemExit(run_entry())
+if __name__ == "__main__":  # run as a script
+    raise SystemExit(main())
